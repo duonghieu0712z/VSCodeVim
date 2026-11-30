@@ -34,6 +34,7 @@ export const extensionVersion = packagejson.version;
  * Please keep this list up to date and sorted alphabetically.
  */
 export const optionAliases: ReadonlyMap<string, string> = new Map<string, string>([
+  ['top', 'tildeop'],
   ['ai', 'autoindent'],
   ['et', 'expandtab'],
   ['gd', 'gdefault'],
@@ -99,8 +100,6 @@ interface IKeyBinding {
  *
  */
 class Configuration implements IConfiguration {
-  [key: string]: any;
-
   private readonly leaderDefault = '\\';
   private readonly cursorTypeMap: { [key: string]: vscode.TextEditorCursorStyle } = {
     line: vscode.TextEditorCursorStyle.Line,
@@ -116,7 +115,31 @@ class Configuration implements IConfiguration {
     this.loadListeners.push(listener);
   }
 
+  private pendingLoad: Promise<unknown> = Promise.resolve();
+  private queuedLoad: Promise<ValidatorResults> | undefined;
+
+  /**
+   * Loads and validates the configuration. Loads run one at a time, since validators await and
+   * an overlapping load would interleave with them, e.g. adding plugin default mappings twice.
+   * Callers that ask while a load is waiting to start share it, since it'll read the latest
+   * settings anyway.
+   */
   public async load(): Promise<ValidatorResults> {
+    if (this.queuedLoad) {
+      return this.queuedLoad;
+    }
+    const result = this.pendingLoad.then(async () => {
+      this.queuedLoad = undefined;
+      return this.loadNow();
+    });
+    this.queuedLoad = result;
+    this.pendingLoad = result.catch(() => undefined);
+    return result;
+  }
+
+  private async loadNow(): Promise<ValidatorResults> {
+    this._textwidth = undefined;
+
     const vimConfigs: { [key: string]: any } = Globals.isTesting
       ? Globals.mockConfiguration
       : this.getConfiguration('vim');
@@ -225,6 +248,8 @@ class Configuration implements IConfiguration {
     this.commandLineModeKeyBindingsMap = new Map<string, IKeyRemapping>();
     this.operatorPendingModeKeyBindingsMap = new Map<string, IKeyRemapping>();
   }
+
+  tildeop = false;
 
   handleKeys: IHandleKeys = {};
 
@@ -493,14 +518,27 @@ class Configuration implements IConfiguration {
   langmapReverseBindingsMap: Map<string, string> = new Map();
   langmap = '';
 
+  private _textwidth: number | undefined = undefined;
+
   get textwidth(): number {
-    const textwidth = this.getConfiguration('vim').get('textwidth', 80);
+    if (this._textwidth !== undefined) {
+      return this._textwidth;
+    }
+
+    const textwidth =
+      (Globals.isTesting
+        ? Globals.mockConfiguration.textwidth
+        : this.getConfiguration('vim').get('textwidth', 80)) ?? 80;
 
     if (typeof textwidth !== 'number') {
       return 80;
     }
 
     return textwidth;
+  }
+
+  set textwidth(textwidth: number) {
+    this._textwidth = textwidth;
   }
 
   private static unproxify(obj: { [key: string]: any }): object {

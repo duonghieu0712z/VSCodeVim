@@ -8,6 +8,7 @@ import { StatusBar } from '../../statusBar';
 import { Logger } from '../../util/logger';
 import { ExCommand } from '../../vimscript/exCommand';
 import { bangParser, fileNameParser, FileOpt, fileOptParser } from '../../vimscript/parserUtils';
+import { configuration } from './../../configuration/configuration';
 
 export type IWriteCommandArguments = {
   bang: boolean;
@@ -138,6 +139,14 @@ export class WriteCommand extends ExCommand {
       await vscode.window.showTextDocument(vimState.document, { preview: false });
     }
 
+    // Fixes https://github.com/VSCodeVim/Vim/issues/9883
+    const shouldRunFormatDocSinceExpectedAndWontBeDoneBySave =
+      !vimState.document.isDirty &&
+      configuration?.getConfiguration('editor')?.get<boolean>('formatOnSave');
+    if (shouldRunFormatDocSinceExpectedAndWontBeDoneBySave) {
+      await vscode.commands.executeCommand('editor.action.formatDocument');
+    }
+
     await this.background(
       vimState.document.save().then((success) => {
         if (success) {
@@ -179,8 +188,7 @@ export class WriteCommand extends ExCommand {
    */
   private tabContainsDocument(tab: vscode.Tab, uriString: string): boolean {
     const input = tab.input as
-      | { uri?: vscode.Uri; original?: vscode.Uri; modified?: vscode.Uri }
-      | undefined;
+      { uri?: vscode.Uri; original?: vscode.Uri; modified?: vscode.Uri } | undefined;
 
     return (
       input?.uri?.toString() === uriString ||
